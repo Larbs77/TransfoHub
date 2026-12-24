@@ -1,8 +1,10 @@
 import { createPrismaClient } from "@/lib/create-prisma";
+import { withProgrammeScope } from "@/lib/programme-scope";
 import type { PrismaClient } from "@/generated/prisma/client";
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
+  prismaUnscoped: PrismaClient | undefined;
   prismaModelStamp?: string;
 };
 
@@ -10,7 +12,7 @@ const globalForPrisma = globalThis as unknown as {
  * Bump whenever the Prisma schema gains fields/models so HMR drops a stale
  * singleton (otherwise findUnique/update rejects unknown fields).
  */
-const PRISMA_MODEL_STAMP = "notification-centre-v2";
+const PRISMA_MODEL_STAMP = "programme-v4";
 
 function clientLooksCurrent(client: PrismaClient): boolean {
   try {
@@ -46,6 +48,9 @@ function clientLooksCurrent(client: PrismaClient): boolean {
     };
     // Force recreate when new models are missing (stale HMR singleton).
     if (!c.user) return false;
+    if (typeof (c as { programme?: { findMany?: unknown } }).programme?.findMany !== "function") {
+      return false;
+    }
     if (typeof c.appRole?.findFirst !== "function") return false;
     if (typeof c.mailServerConfig?.findFirst !== "function") return false;
     if (typeof c.relanceRun?.findMany !== "function") return false;
@@ -164,28 +169,42 @@ function clientLooksCurrent(client: PrismaClient): boolean {
   }
 }
 
-function getClient(): PrismaClient {
+function getClients(): { scoped: PrismaClient; base: PrismaClient } {
   const cached = globalForPrisma.prisma;
+  const baseCached = globalForPrisma.prismaUnscoped;
   const stampOk = globalForPrisma.prismaModelStamp === PRISMA_MODEL_STAMP;
 
-  if (cached && stampOk && clientLooksCurrent(cached)) {
-    return cached;
+  if (cached && baseCached && stampOk && clientLooksCurrent(cached)) {
+    return { scoped: cached, base: baseCached };
   }
 
-  if (cached) {
-    void cached.$disconnect().catch(() => undefined);
+  if (baseCached) {
+    void baseCached.$disconnect().catch(() => undefined);
   }
 
-  const client = createPrismaClient();
-  globalForPrisma.prisma = client;
+  const base = createPrismaClient();
+  const scoped = withProgrammeScope(base);
+  globalForPrisma.prisma = scoped;
+  globalForPrisma.prismaUnscoped = base;
   globalForPrisma.prismaModelStamp = PRISMA_MODEL_STAMP;
-  return client;
+  return { scoped, base };
 }
 
-export const prisma = new Proxy({} as PrismaClient, {
-  get(_target, prop, receiver) {
-    const client = getClient();
-    const value = Reflect.get(client, prop, receiver);
-    return typeof value === "function" ? value.bind(client) : value;
-  },
-});
+function proxyClient(pick: "scoped" | "base"): PrismaClient {
+  return new Proxy({} as PrismaClient, {
+    get(_target, prop, receiver) {
+      const client = getClients()[pick];
+      const value = Reflect.get(client, prop, receiver);
+      return typeof value === "function" ? value.bind(client) : value;
+    },
+  });
+}
+
+/** Queries follow the active programme when the session has one. */
+export const prisma = proxyClient("scoped");
+
+/**
+ * Full database. Used to clone a catalogue from another programme
+ * and to read rows while checking their programme.
+ */
+export const prismaUnscoped = proxyClient("base");

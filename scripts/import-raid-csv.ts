@@ -294,8 +294,13 @@ async function main() {
     const num = parseRaidCodeNumber(code);
     if (num != null) await bumpRaidCodeSequenceIfNeeded(p.type, num);
 
+    const programme = await prisma.programme.findFirstOrThrow({
+      select: { id: true },
+      orderBy: { createdAt: "asc" },
+    });
     await prisma.raid.create({
       data: {
+        programmeId: programme.id,
         id: p.id,
         code,
         type: p.type,

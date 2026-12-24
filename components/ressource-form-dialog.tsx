@@ -69,16 +69,24 @@ interface RessourceData {
     equipe?: { id: string; name: string; is_active?: boolean };
   }[];
   user?: { id: string; username: string; role: string; is_active: boolean } | null;
+  programmeLiens?: { programmeId: string }[];
 }
+
+export type ProgrammeOption = {
+  id: string;
+  libelle: string;
+};
 
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   ressource?: RessourceData | null;
   equipes?: EquipeOption[];
-  /** Roles for optional account creation (Admin). */
+  /** Kept so existing callers compile. Account roles are set on Utilisateurs. */
   activeRoles?: ActiveRoleOption[];
   canCreateAccount?: boolean;
+  programmes?: ProgrammeOption[];
+  activeProgrammeId?: string;
 }
 
 export function RessourceFormDialog({
@@ -88,6 +96,8 @@ export function RessourceFormDialog({
   equipes = [],
   activeRoles = [],
   canCreateAccount = false,
+  programmes = [],
+  activeProgrammeId = "",
 }: Props) {
   const isEdit = !!ressource;
   const [loading, setLoading] = useState(false);
@@ -142,10 +152,9 @@ export function RessourceFormDialog({
   const [createAccount, setCreateAccount] = useState(false);
   const [accountUsername, setAccountUsername] = useState("");
   const [accountPassword, setAccountPassword] = useState("");
-  const [accountRole, setAccountRole] = useState(
-    activeRoles.find((r) => r.code === "PMO_Chantier")?.code ??
-      activeRoles[0]?.code ??
-      ""
+  const [programmeIds, setProgrammeIds] = useState<string[]>(
+    ressource?.programmeLiens?.map((link) => link.programmeId) ??
+      (activeProgrammeId ? [activeProgrammeId] : [])
   );
 
   // Load all profiles
@@ -257,11 +266,13 @@ export function RessourceFormDialog({
       setFormError("Sélectionnez l'équipe hiérarchique.");
       return;
     }
+    if (programmeIds.length === 0) {
+      setFormError("Cochez au moins un programme.");
+      return;
+    }
     if (createAccount && canCreateAccount && !hasAccount) {
-      if (!accountUsername.trim() || !accountPassword || !accountRole) {
-        setFormError(
-          "Pour créer un compte : renseignez login, mot de passe et rôle."
-        );
+      if (!accountUsername.trim() || !accountPassword) {
+        setFormError("Pour créer un compte : renseignez le login et le mot de passe.");
         return;
       }
     }
@@ -280,6 +291,7 @@ export function RessourceFormDialog({
         profilId: profilId || null,
         equipeHierarchieId,
         equipeFonctionnelleIds,
+        programmeIds,
       };
 
       if (isEdit) {
@@ -288,7 +300,6 @@ export function RessourceFormDialog({
           await createAccountForRessource(ressource.id, {
             username: accountUsername.trim(),
             password: accountPassword,
-            role: accountRole,
           });
         }
       } else {
@@ -299,7 +310,6 @@ export function RessourceFormDialog({
               ? {
                   username: accountUsername.trim(),
                   password: accountPassword,
-                  role: accountRole,
                 }
               : null,
         });
@@ -529,6 +539,32 @@ export function RessourceFormDialog({
               </div>
             </section>
 
+            <section className="space-y-2 rounded-xl border p-4">
+              <h3 className="text-sm font-semibold">Programmes</h3>
+              <p className="text-xs text-muted-foreground">
+                La personne est partagée. Cochez les programmes où elle est mobilisée. Le rôle du compte se règle dans Administration → Utilisateurs.
+              </p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {programmes.map((programme) => (
+                  <label key={programme.id} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="size-4 accent-primary"
+                      checked={programmeIds.includes(programme.id)}
+                      onChange={(event) => {
+                        setProgrammeIds((current) =>
+                          event.target.checked
+                            ? [...current, programme.id]
+                            : current.filter((id) => id !== programme.id)
+                        );
+                      }}
+                    />
+                    {programme.libelle}
+                  </label>
+                ))}
+              </div>
+            </section>
+
             {/* Account section */}
             {hasAccount && (
               <div className="rounded-xl border bg-muted/40 px-4 py-3 text-sm">
@@ -541,8 +577,6 @@ export function RessourceFormDialog({
                   <span className="font-medium text-foreground">
                     {ressource.user!.username}
                   </span>
-                  {" · "}
-                  Rôle : {ressource.user!.role}
                   {" · "}
                   {ressource.user!.is_active ? "Actif" : "Inactif"}
                 </p>
@@ -577,7 +611,7 @@ export function RessourceFormDialog({
                         autoComplete="off"
                       />
                     </div>
-                    <div className="grid gap-1.5">
+                    <div className="grid gap-1.5 sm:col-span-2">
                       <label className="text-sm font-medium">
                         Mot de passe temporaire
                       </label>
@@ -589,25 +623,9 @@ export function RessourceFormDialog({
                         autoComplete="new-password"
                       />
                       <PasswordRulesHint password={accountPassword} />
-                    </div>
-                    <div className="grid gap-1.5">
-                      <label className="text-sm font-medium">Rôle</label>
-                      <Select
-                        value={accountRole}
-                        onValueChange={setAccountRole}
-                        disabled={activeRoles.length === 0}
-                      >
-                        <SelectTrigger className="w-full">
-                          <SelectValue placeholder="Sélectionner un rôle" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {activeRoles.map((r) => (
-                            <SelectItem key={r.code} value={r.code}>
-                              {r.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      <p className="text-[11px] text-muted-foreground">
+                        Les rôles par programme se définissent ensuite dans Administration → Utilisateurs.
+                      </p>
                     </div>
                   </div>
                 )}

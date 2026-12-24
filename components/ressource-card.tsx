@@ -62,11 +62,15 @@ export function RessourceCard({
   equipes = [],
   activeRoles = [],
   canCreateAccount = false,
+  programmes = [],
+  activeProgrammeId = "",
 }: {
   ressource: RessourceWithStats;
   equipes?: { id: string; name: string; is_active: boolean }[];
   activeRoles?: { code: string; label: string }[];
   canCreateAccount?: boolean;
+  programmes?: { id: string; libelle: string }[];
+  activeProgrammeId?: string;
 }) {
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -195,6 +199,8 @@ export function RessourceCard({
           equipes={equipes}
           activeRoles={activeRoles}
           canCreateAccount={canCreateAccount}
+          programmes={programmes}
+          activeProgrammeId={activeProgrammeId}
         />
       )}
 

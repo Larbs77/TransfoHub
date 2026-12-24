@@ -11,6 +11,8 @@ import {
   getComitesForSelect,
 } from "@/app/(app)/actions";
 import { AccessDenied } from "@/components/access-denied";
+import { ProgrammeSwitchOffer } from "@/components/programme-switch-offer";
+import { foreignChantierOffer } from "@/lib/programme-link";
 import { requirePageAccess } from "@/lib/auth";
 import {
   DOMAINE_LABELS,
@@ -71,13 +73,37 @@ export default async function ChantierDetailPage({ params }: Props) {
       getComitesForSelect().catch(() => []),
     ]);
   } catch (e: unknown) {
+    const offer = await foreignChantierOffer(id);
+    if (offer) {
+      return (
+        <ProgrammeSwitchOffer
+          programmeId={offer.programmeId}
+          libelle={offer.libelle}
+          title={offer.title}
+          next={`/chantiers/${id}`}
+        />
+      );
+    }
     if (e instanceof Error && e.message.includes("non autorisé")) {
       return <AccessDenied message="Vous n'êtes pas membre de ce chantier." />;
     }
     throw e;
   }
 
-  if (!chantier) return notFound();
+  if (!chantier) {
+    const offer = await foreignChantierOffer(id);
+    if (offer) {
+      return (
+        <ProgrammeSwitchOffer
+          programmeId={offer.programmeId}
+          libelle={offer.libelle}
+          title={offer.title}
+          next={`/chantiers/${id}`}
+        />
+      );
+    }
+    return notFound();
+  }
 
   return (
     <div className="min-h-screen bg-background">

@@ -52,7 +52,7 @@ export async function governanceComiteInfo(
   if (!comite || isComiteSupprime(comite.statut)) {
     return { governance: false, label: null };
   }
-  const param = await prisma.comiteParametre.findUnique({
+  const param = await prisma.comiteParametre.findFirst({
     where: { name: comite.instance },
     select: { niveau: true },
   });

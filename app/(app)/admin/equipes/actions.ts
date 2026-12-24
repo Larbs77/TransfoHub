@@ -184,8 +184,8 @@ export async function createEquipe(data: {
   await requireEquipesAdmin();
   const payload = validateInstitutionnellePayload(data);
 
-  const existing = await prisma.equipe.findUnique({
-    where: { name: payload.name },
+  const existing = await prisma.equipe.findFirst({
+    where: { name: payload.name, type: EQUIPE_TYPES.institutionnelle },
   });
   if (existing) throw new Error("Une équipe avec ce nom existe déjà.");
 

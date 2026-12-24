@@ -49,7 +49,7 @@ async function loadComiteForImport(comiteId: string) {
   });
   if (!comite) throw new Error("Comité introuvable.");
   assertComiteSeanceActive(comite);
-  const param = await prisma.comiteParametre.findUnique({
+  const param = await prisma.comiteParametre.findFirst({
     where: { name: comite.instance },
     select: { niveau: true, short_label: true },
   });

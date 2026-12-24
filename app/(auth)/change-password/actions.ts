@@ -8,11 +8,12 @@ import {
   validatePasswordComplexity,
 } from "@/lib/auth";
 import { redirect } from "next/navigation";
+import { redirectAfterAuth } from "@/lib/programme";
 
 export async function changePasswordAction(
-  _prevState: { error: string } | null,
+  _prevState: { error: string } | null | undefined,
   formData: FormData
-) {
+): Promise<{ error: string } | null> {
   const session = await getSession();
   if (!session.userId) {
     redirect("/login");
@@ -53,5 +54,6 @@ export async function changePasswordAction(
   session.mustChangePwd = false;
   await session.save();
 
-  redirect("/");
+  await redirectAfterAuth(user.id);
+  return null;
 }

@@ -72,6 +72,7 @@ interface RessourceWithStats {
     equipeId: string;
     equipe?: { id: string; name: string; is_active: boolean };
   }[];
+  programmeLiens?: { programmeId: string }[];
   user?: {
     id: string;
     username: string;
@@ -89,6 +90,8 @@ interface Props {
   equipes?: { id: string; name: string; is_active: boolean; type?: string }[];
   activeRoles?: { code: string; label: string }[];
   canCreateAccount?: boolean;
+  programmes?: { id: string; libelle: string }[];
+  activeProgrammeId?: string;
 }
 
 function resolveEquipeHierarchieName(
@@ -244,6 +247,8 @@ export function RessourcesList({
   equipes = [],
   activeRoles = [],
   canCreateAccount = false,
+  programmes = [],
+  activeProgrammeId = "",
 }: Props) {
   const [viewMode, setViewMode] = useState<ViewMode>("table");
   const [search, setSearch] = useState("");
@@ -556,6 +561,8 @@ export function RessourcesList({
                       equipes={equipes}
                       activeRoles={activeRoles}
                       canCreateAccount={canCreateAccount}
+                      programmes={programmes}
+                      activeProgrammeId={activeProgrammeId}
                     />
                   ))
                 )}
@@ -799,6 +806,8 @@ export function RessourcesList({
           equipes={equipes}
           activeRoles={activeRoles}
           canCreateAccount={canCreateAccount}
+          programmes={programmes}
+          activeProgrammeId={activeProgrammeId}
         />
       )}
 
@@ -810,6 +819,8 @@ export function RessourcesList({
           equipes={equipes}
           activeRoles={activeRoles}
           canCreateAccount={canCreateAccount}
+          programmes={programmes}
+          activeProgrammeId={activeProgrammeId}
         />
       )}
 

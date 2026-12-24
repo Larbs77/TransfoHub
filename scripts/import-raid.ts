@@ -67,9 +67,14 @@ async function main() {
     const commKey = Object.keys(row).find(k => k.trim() === "Commentaires") ?? "Commentaires";
 
     const { allocateNextRaidCode } = await import("../lib/raid-code-server");
+    const programme = await prisma.programme.findFirstOrThrow({
+      select: { id: true },
+      orderBy: { createdAt: "asc" },
+    });
     await prisma.raid.create({
       data: {
-        code: await allocateNextRaidCode(type),
+        programmeId: programme.id,
+        code: await allocateNextRaidCode(type, prisma, programme.id),
         type,
         intitule,
         description: str(row[descKey]),

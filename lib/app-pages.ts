@@ -137,6 +137,12 @@ export const APP_PAGES: AppPage[] = [
     writeable: true,
   },
   {
+    path: "/admin/programmes",
+    label: "Programmes",
+    section: "Administration",
+    writeable: true,
+  },
+  {
     path: "/admin/equipes",
     label: "Équipes",
     section: "Administration",

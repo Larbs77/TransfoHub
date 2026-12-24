@@ -485,7 +485,7 @@ function validatePlanning(code: string, start: string, end: string, planning: Ja
 }
 
 async function replacePlanning(code: "CH_016" | "CH_023", planning: JalonSeed[]) {
-  const chantier = await prisma.chantier.findUnique({
+  const chantier = await prisma.chantier.findFirst({
     where: { code },
     include: {
       jalons: {

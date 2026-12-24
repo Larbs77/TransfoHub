@@ -18,11 +18,12 @@ import {
   normalizeUsernameInput,
 } from "@/lib/username";
 import { redirect } from "next/navigation";
+import { redirectAfterAuth } from "@/lib/programme";
 
 export async function loginAction(
-  _prevState: { error: string } | null,
+  _prevState: { error: string } | null | undefined,
   formData: FormData
-) {
+): Promise<{ error: string } | null> {
   const username = normalizeUsernameInput(
     (formData.get("username") as string) ?? ""
   );
@@ -47,6 +48,8 @@ export async function loginAction(
     session.ressourceId = null;
     session.dashboardType = "complete";
     session.isMaintenance = true;
+    session.programmeActifId = null;
+    session.isPlatformAdmin = false;
     await session.save();
     redirect("/maintenance/db");
   }
@@ -57,15 +60,17 @@ export async function loginAction(
     return { error: "Identifiants invalides." };
   }
 
-  // Role must exist and be active
-  const appRole = await prisma.appRole.findUnique({
-    where: { code: user.role },
-  });
-  if (!appRole || !appRole.is_active) {
-    return {
-      error:
-        "Votre rôle est désactivé ou introuvable. Contactez un administrateur.",
-    };
+  // Platform admin is the account flag. Programme roles are checked after login.
+  if (user.role === "Admin") {
+    const adminRole = await prisma.appRole.findUnique({
+      where: { code: "Admin" },
+    });
+    if (!adminRole || !adminRole.is_active) {
+      return {
+        error:
+          "Le rôle administrateur est désactivé. Contactez un administrateur.",
+      };
+    }
   }
 
   // Check lock
@@ -105,28 +110,16 @@ export async function loginAction(
   session.ressourceId = user.ressourceId;
   session.dashboardType = (user.dashboard_type as "complete" | "limited") || "complete";
   session.isMaintenance = false;
+  session.programmeActifId = null;
+  session.isPlatformAdmin = user.role === "Admin";
   await session.save();
 
   if (user.must_change_pwd) {
     redirect("/change-password");
   }
 
-  // Prefer home if allowed, else first granted page
-  let pages: string[] = [];
-  try {
-    pages = Array.isArray(appRole.pages)
-      ? (appRole.pages as string[])
-      : JSON.parse(String(appRole.pages));
-  } catch {
-    pages = [];
-  }
-  if (user.role === "Admin") {
-    pages = ["/", ...pages];
-  }
-  const defaultLanding = pages.includes("/")
-    ? "/"
-    : pages[0] || "/";
-  redirect(rawRedirect || defaultLanding);
+  await redirectAfterAuth(user.id, rawRedirect);
+  return null;
 }
 
 export async function logoutAction() {

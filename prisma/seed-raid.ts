@@ -282,10 +282,15 @@ async function main() {
   for (let i = 0; i < allItems.length; i++) {
     const item = allItems[i];
     const chantierId = chantiers.length > 0 ? pickChantier(i) : null;
-    const code = await allocateNextRaidCode(item.type);
+    const programme = await prisma.programme.findFirstOrThrow({
+      select: { id: true },
+      orderBy: { createdAt: "asc" },
+    });
+    const code = await allocateNextRaidCode(item.type, prisma, programme.id);
 
     await prisma.raid.create({
       data: {
+        programmeId: programme.id,
         code,
         type: item.type,
         intitule: item.intitule,

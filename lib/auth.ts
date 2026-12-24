@@ -1,5 +1,3 @@
-import { getIronSession } from "iron-session";
-import { cookies } from "next/headers";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
@@ -10,42 +8,10 @@ import {
   roleCanWritePage,
   type RaidCreateScope,
 } from "@/lib/roles";
+import { getSession, type DashboardType, type Role, type SessionData } from "@/lib/session";
 
-// ── Types ──────────────────────────────────────────────
-
-/** Role code (dynamic — matches AppRole.code). */
-export type Role = string;
-
-export type DashboardType = "complete" | "limited";
-
-export interface SessionData {
-  userId: string;
-  username: string;
-  role: Role;
-  mustChangePwd: boolean;
-  ressourceId: string | null;
-  dashboardType: DashboardType;
-  /** File-based system maintenance user (not in DB). */
-  isMaintenance?: boolean;
-}
-
-// ── iron-session config ────────────────────────────────
-
-const sessionOptions = {
-  password: process.env.SESSION_SECRET!,
-  cookieName: "pmo_session",
-  cookieOptions: {
-    secure: process.env.NODE_ENV === "production",
-    httpOnly: true,
-    sameSite: "lax" as const,
-    maxAge: 60 * 60 * 8, // 8 hours
-  },
-};
-
-export async function getSession() {
-  const cookieStore = await cookies();
-  return getIronSession<SessionData>(cookieStore, sessionOptions);
-}
+export type { DashboardType, Role, SessionData };
+export { getSession };
 
 // ── Password utilities ─────────────────────────────────
 
@@ -125,6 +91,9 @@ export async function requireAuth(): Promise<SessionData> {
   }
   if (session.mustChangePwd) {
     redirect("/change-password");
+  }
+  if (!session.programmeActifId) {
+    redirect("/choix-programme");
   }
   return session as SessionData;
 }

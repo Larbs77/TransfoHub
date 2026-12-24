@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
+import { getProgrammeSettings } from "@/lib/programme-settings";
 import { requireAuth, requireRole, requirePageAccess } from "@/lib/auth";
 import { PHASES } from "@/lib/jalon-labels";
 import {
@@ -75,7 +76,7 @@ const PHASE_TO_STATUT: Record<string, string> = {
 };
 
 async function recalculateChantierProgress(chantierId: string) {
-  const settings = await prisma.settings.findFirst({ where: { id: 1 } });
+  const settings = await getProgrammeSettings();
   const jalons = await prisma.jalon.findMany({
     where: { chantierId },
     select: { phase: true, statut: true },

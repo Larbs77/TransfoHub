@@ -7,6 +7,8 @@ import {
 } from "@/app/(app)/actions";
 import { RaidDetailClient } from "@/components/raid-detail-client";
 import { AccessDenied } from "@/components/access-denied";
+import { ProgrammeSwitchOffer } from "@/components/programme-switch-offer";
+import { foreignRaidOffer } from "@/lib/programme-link";
 import { sanitizeRaidReturnTo } from "@/lib/raid-list-query";
 
 interface Props {
@@ -23,6 +25,17 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   try {
     payload = await getRaidDetail(id);
   } catch (e: unknown) {
+    const offer = await foreignRaidOffer(id);
+    if (offer) {
+      return (
+        <ProgrammeSwitchOffer
+          programmeId={offer.programmeId}
+          libelle={offer.libelle}
+          title={offer.title}
+          next={`/raid/${id}`}
+        />
+      );
+    }
     if (e instanceof Error && e.message.toLowerCase().includes("non autorisé")) {
       return (
         <AccessDenied message="Vous n'avez pas accès à cette entrée RAID." />
@@ -31,7 +44,20 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
     throw e;
   }
 
-  if (!payload) return notFound();
+  if (!payload) {
+    const offer = await foreignRaidOffer(id);
+    if (offer) {
+      return (
+        <ProgrammeSwitchOffer
+          programmeId={offer.programmeId}
+          libelle={offer.libelle}
+          title={offer.title}
+          next={`/raid/${id}`}
+        />
+      );
+    }
+    return notFound();
+  }
 
   let ressources: {
     id: string;

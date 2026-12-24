@@ -1,4 +1,5 @@
 import { createPrismaClient } from "../lib/create-prisma";
+import { INITIAL_PROGRAMME_ID } from "../lib/programme-constants";
 import { DEFAULT_ROLE_PAGES, ALL_PAGE_PATHS } from "../lib/app-pages";
 import bcrypt from "bcryptjs";
 import * as XLSX from "xlsx";
@@ -30,6 +31,19 @@ async function main() {
   await prisma.statusConfig.deleteMany();
   await prisma.settings.deleteMany();
   await prisma.appRole.deleteMany();
+
+  await prisma.programme.upsert({
+    where: { id: INITIAL_PROGRAMME_ID },
+    update: { is_active: true },
+    create: {
+      id: INITIAL_PROGRAMME_ID,
+      code: "TRANSFORMATION",
+      libelle: "Programme de transformation",
+      description: "Programme initial.",
+      couleur: "#0A3C74",
+      is_active: true,
+    },
+  });
 
   // Rôles applicatifs par défaut
   // raid_create_scope: none by default (grant explicitly in admin UI).
@@ -131,7 +145,12 @@ async function main() {
 
   // Paramètres par défaut
   await prisma.settings.create({
-    data: { id: 1, seuil_relance_jours: 3, seuil_qa_critique_heures: 48 },
+    data: {
+      id: 1,
+      programmeId: INITIAL_PROGRAMME_ID,
+      seuil_relance_jours: 3,
+      seuil_qa_critique_heures: 48,
+    },
   });
 
   // Bank teams (owners for committee types)
@@ -240,6 +259,7 @@ async function main() {
     await prisma.comiteParametre.create({
       data: {
         ...cp,
+        programmeId: INITIAL_PROGRAMME_ID,
         is_active: true,
         equipeId: equipeByName[cp.owner] ?? null,
       },
@@ -275,7 +295,9 @@ async function main() {
     { type: "Décision", label: "Reportée", color: "#94a3b8", position: 3 },
   ];
   for (const sc of statusConfigs) {
-    await prisma.statusConfig.create({ data: sc });
+    await prisma.statusConfig.create({
+      data: { ...sc, programmeId: INITIAL_PROGRAMME_ID },
+    });
   }
 
   // RAID Catégorie / Domaine catalogs (parametrable in /settings)
@@ -306,7 +328,9 @@ async function main() {
     { kind: "domaine", label: "Programme Office", color: "#334155", position: 14 },
   ];
   for (const fo of raidFieldOptions) {
-    await prisma.raidFieldOption.create({ data: fo });
+    await prisma.raidFieldOption.create({
+      data: { ...fo, programmeId: INITIAL_PROGRAMME_ID },
+    });
   }
 
   // RMDs
@@ -323,7 +347,9 @@ async function main() {
 
   const createdRmds: Record<string, string> = {};
   for (const r of rmdsData) {
-    const rmd = await prisma.rmd.create({ data: r });
+    const rmd = await prisma.rmd.create({
+      data: { ...r, programmeId: INITIAL_PROGRAMME_ID },
+    });
     createdRmds[r.nom_complet] = rmd.id;
   }
 
@@ -440,6 +466,7 @@ async function main() {
     const rmdNames = chantierRmdMap[c.code] ?? [];
     await prisma.chantier.create({
       data: {
+        programmeId: INITIAL_PROGRAMME_ID,
         code: c.code,
         nom: c.nom,
         description: "",
@@ -539,6 +566,12 @@ async function main() {
       },
     });
     createdRessources[res.nom_complet] = created.id;
+    await prisma.programmeRessource.create({
+      data: {
+        ressourceId: created.id,
+        programmeId: INITIAL_PROGRAMME_ID,
+      },
+    });
   }
 
   // Sample team members for "en cours" chantiers
@@ -861,9 +894,10 @@ async function main() {
   for (const r of raidEntries) {
     const chantierId = codeToId[r.chantierCode] ?? null;
     const ressourceId = createdRessources[r.responsable] ?? null;
-    const code = await allocateNextRaidCode(r.type);
+    const code = await allocateNextRaidCode(r.type, prisma, INITIAL_PROGRAMME_ID);
     await prisma.raid.create({
       data: {
+        programmeId: INITIAL_PROGRAMME_ID,
         code,
         type: r.type,
         intitule: r.intitule,
@@ -982,6 +1016,7 @@ async function main() {
     const dependantId = a.dependantCode ? (codeToId[a.dependantCode] ?? null) : null;
     await prisma.adherence.create({
       data: {
+        programmeId: INITIAL_PROGRAMME_ID,
         code: a.code,
         chantierSourceId: sourceId,
         chantierDependantLabel: a.dependantLabel,
@@ -1053,7 +1088,7 @@ async function main() {
   const adminPassword =
     process.env.SEED_ADMIN_PASSWORD ?? "ChangeMe1!";
   const password_hash = await bcrypt.hash(adminPassword, 12);
-  await prisma.user.upsert({
+  const admin = await prisma.user.upsert({
     where: { username: "admin" },
     update: {
       role: "Admin",
@@ -1067,6 +1102,21 @@ async function main() {
       must_change_pwd: true,
       is_active: true,
       dashboard_type: "complete",
+    },
+  });
+  await prisma.programmeMembre.upsert({
+    where: {
+      userId_programmeId: {
+        userId: admin.id,
+        programmeId: INITIAL_PROGRAMME_ID,
+      },
+    },
+    update: { roleCode: "Admin", is_active: true },
+    create: {
+      userId: admin.id,
+      programmeId: INITIAL_PROGRAMME_ID,
+      roleCode: "Admin",
+      is_active: true,
     },
   });
 

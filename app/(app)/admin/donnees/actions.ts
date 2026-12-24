@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
+import { readActiveProgrammeId, setRessourceProgrammes } from "@/lib/programme";
 import { requireRole, requirePageAccess } from "@/lib/auth";
 import {
   type DataTableKey,
@@ -243,7 +244,7 @@ export async function confirmCsvImport(
       const type = String(p.type ?? "").trim();
       if (!nom_complet || !type) continue;
 
-      await prisma.ressource.create({
+      const created = await prisma.ressource.create({
         data: {
           nom_complet,
           email: String(p.email ?? ""),
@@ -258,7 +259,12 @@ export async function confirmCsvImport(
           actif: p.actif !== false,
           profilId: (p.profilId as string | null) || null,
         },
+        select: { id: true },
       });
+      const openProgrammeId = await readActiveProgrammeId();
+      if (openProgrammeId) {
+        await setRessourceProgrammes(prisma, created.id, [openProgrammeId]);
+      }
       imported++;
     }
     revalidatePath("/ressources");
@@ -271,6 +277,8 @@ export async function confirmCsvImport(
   }
 
   // raid
+  const programmeId = await readActiveProgrammeId();
+  if (!programmeId) throw new Error("Aucun programme actif.");
   const usedCodes = new Set<string>();
   const existingCodes = await prisma.raid.findMany({
     select: { code: true },
@@ -310,6 +318,7 @@ export async function confirmCsvImport(
 
     await prisma.raid.create({
       data: {
+        programmeId,
         code,
         type,
         intitule,

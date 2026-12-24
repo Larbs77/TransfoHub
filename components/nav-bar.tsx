@@ -30,6 +30,7 @@ import {
   Mail,
   Wrench,
   Database,
+  Library,
   UsersRound,
   LayoutPanelLeft,
   GitBranch,
@@ -40,6 +41,10 @@ import {
 import { InboxDrawer, InboxTrigger } from "@/components/alert-bell";
 import { InboxProvider, useInbox } from "@/components/inbox-provider";
 import { AppTopBar } from "@/components/app-top-bar";
+import {
+  ProgrammeSwitcher,
+  type ProgrammeSwitcherItem,
+} from "@/components/programme-switcher";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UserAvatar } from "@/components/user-avatar";
 import {
@@ -125,6 +130,7 @@ const ALL_SECTIONS: NavSection[] = [
     items: [
       { href: "/admin/users", label: "Utilisateurs", icon: Users },
       { href: "/admin/roles", label: "Rôles", icon: ShieldCheck },
+      { href: "/admin/programmes", label: "Programmes", icon: Library },
       {
         href: "/admin/equipes",
         label: "Équipes",
@@ -294,7 +300,15 @@ function SidebarSection({
   );
 }
 
-export function NavBar({ children }: { children?: React.ReactNode }) {
+export function NavBar({
+  children,
+  programmes = [],
+  activeProgrammeId = "",
+}: {
+  children?: React.ReactNode;
+  programmes?: ProgrammeSwitcherItem[];
+  activeProgrammeId?: string;
+}) {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -341,6 +355,11 @@ export function NavBar({ children }: { children?: React.ReactNode }) {
           </span>
           <span className="text-sm font-bold text-primary">TransfoHub</span>
         </Link>
+        <ProgrammeSwitcher
+          programmes={programmes}
+          activeId={activeProgrammeId}
+          compact
+        />
         <InboxTrigger compact />
       </header>
 
@@ -610,7 +629,13 @@ export function NavBar({ children }: { children?: React.ReactNode }) {
       </aside>
 
       {/* Main content area */}
-      <MainColumn collapsed={collapsed}>{children}</MainColumn>
+      <MainColumn
+        collapsed={collapsed}
+        programmes={programmes}
+        activeProgrammeId={activeProgrammeId}
+      >
+        {children}
+      </MainColumn>
       <InboxDrawer />
     </TooltipProvider>
     </InboxProvider>
@@ -620,9 +645,13 @@ export function NavBar({ children }: { children?: React.ReactNode }) {
 function MainColumn({
   collapsed,
   children,
+  programmes,
+  activeProgrammeId,
 }: {
   collapsed: boolean;
   children?: React.ReactNode;
+  programmes: ProgrammeSwitcherItem[];
+  activeProgrammeId: string;
 }) {
   const { open, isLg } = useInbox();
   return (
@@ -631,7 +660,7 @@ function MainColumn({
         collapsed ? "lg:pl-[68px]" : "lg:pl-64"
       }`}
     >
-      <AppTopBar />
+      <AppTopBar programmes={programmes} activeProgrammeId={activeProgrammeId} />
       <div
         className={`transition-all duration-300 ${
           open && isLg ? "lg:pr-96" : ""

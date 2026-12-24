@@ -19,6 +19,7 @@ import {
   LEGACY_ROLE_LABELS,
 } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+import { listAccessibleProgrammes } from "@/lib/programme";
 import type { Theme } from "@/lib/theme-script";
 
 export default async function AppLayout({
@@ -41,7 +42,11 @@ export default async function AppLayout({
     redirect("/change-password");
   }
 
-  const [role, dbUser] = await Promise.all([
+  if (!session.programmeActifId) {
+    redirect("/choix-programme");
+  }
+
+  const [role, dbUser, programmes] = await Promise.all([
     getRoleByCode(session.role),
     prisma.user.findUnique({
       where: { id: session.userId },
@@ -49,14 +54,22 @@ export default async function AppLayout({
         first_name: true,
         last_name: true,
         username: true,
+        role: true,
         avatar_url: true,
         theme_preference: true,
         updatedAt: true,
       },
     }),
+    listAccessibleProgrammes(session.userId),
   ]);
 
   const allowedPages = resolveAllowedPages(role);
+  if (
+    dbUser?.role === "Admin" &&
+    !allowedPages.includes("/admin/programmes")
+  ) {
+    allowedPages.push("/admin/programmes");
+  }
   const allowedWritePages = resolveAllowedWritePages(role);
   const canUseApp = !!role?.is_active;
   const consultationChantierIds = canUseApp
@@ -107,7 +120,16 @@ export default async function AppLayout({
       }}
     >
       <UserThemeSync preference={themePreference} />
-      <NavBar>{children}</NavBar>
+      <NavBar
+        programmes={programmes.map((p) => ({
+          id: p.id,
+          code: p.code,
+          libelle: p.libelle,
+        }))}
+        activeProgrammeId={session.programmeActifId}
+      >
+        {children}
+      </NavBar>
       {session.role === "Admin" && <ChatWidget />}
     </UserProvider>
   );

@@ -3,6 +3,7 @@
 import { prisma } from "@/lib/prisma";
 import { requireRole, requirePageAccess } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
+import { readActiveProgrammeId } from "@/lib/programme";
 import {
   COMITE_NIVEAU_GOUVERNANCE,
   COMITE_NIVEAU_OPERATIONNEL,
@@ -133,7 +134,7 @@ export async function createComiteParametre(data: {
   await requireComiteParametresAdmin();
   const base = validatePayload(data);
 
-  const existing = await prisma.comiteParametre.findUnique({
+  const existing = await prisma.comiteParametre.findFirst({
     where: { name: base.name },
   });
   if (existing) {
@@ -168,8 +169,11 @@ export async function createComiteParametre(data: {
     position = (last?.position ?? -1) + 1;
   }
 
+  const programmeId = await readActiveProgrammeId();
+  if (!programmeId) throw new Error("Aucun programme actif.");
   await prisma.comiteParametre.create({
     data: {
+      programmeId,
       name: base.name,
       description: base.description,
       frequency: base.frequency,

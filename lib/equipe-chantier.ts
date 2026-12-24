@@ -64,7 +64,7 @@ export async function ensureChantierFunctionalTeam(
 
   // Create with unique name fallback
   let finalName = name;
-  const existing = await db.equipe.findUnique({ where: { name: finalName } });
+  const existing = await db.equipe.findFirst({ where: { name: finalName } });
   if (existing) {
     finalName = `${name} · ${chantier.id.slice(0, 8)}`;
   }

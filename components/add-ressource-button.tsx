@@ -14,10 +14,14 @@ export function AddRessourceButton({
   equipes = [],
   activeRoles = [],
   canCreateAccount = false,
+  programmes = [],
+  activeProgrammeId = "",
 }: {
   equipes?: EquipeOption[];
   activeRoles?: ActiveRoleOption[];
   canCreateAccount?: boolean;
+  programmes?: { id: string; libelle: string }[];
+  activeProgrammeId?: string;
 }) {
   const [open, setOpen] = useState(false);
   const canWrite = useCanWritePage("/ressources");
@@ -36,6 +40,8 @@ export function AddRessourceButton({
           equipes={equipes}
           activeRoles={activeRoles}
           canCreateAccount={canCreateAccount}
+          programmes={programmes}
+          activeProgrammeId={activeProgrammeId}
         />
       )}
     </>
