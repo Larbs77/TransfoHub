@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import Groq from "groq-sdk";
 import { prisma } from "@/lib/prisma";
+import { getProgrammeSettings } from "@/lib/programme-settings";
 import { getSession } from "@/lib/auth";
 import { evaluateRaidRisque, isRisqueAttention } from "@/lib/raid-labels";
 import { STATUT_COMITE_SUPPRIME } from "@/lib/comite-niveau";
@@ -41,7 +42,7 @@ export async function POST(req: NextRequest) {
         where: { statut: { not: STATUT_COMITE_SUPPRIME } },
         orderBy: { date: "asc" },
       }),
-      prisma.settings.findFirst({ where: { id: 1 } }),
+      getProgrammeSettings(),
       prisma.jalon.findMany({ include: { chantier: { select: { code: true, nom: true } } } }),
       prisma.adherence.findMany({
         where: { deletedAt: null },

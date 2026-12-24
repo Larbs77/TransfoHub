@@ -7,9 +7,56 @@ datasource db {
   provider = "postgresql"
 }
 
+/// Portfolio boundary. People, institutional teams, roles and SMTP stay shared.
+model Programme {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  libelle     String
+  description String   @default("")
+  couleur     String   @default("#0A3C74")
+  is_active   Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  membres          ProgrammeMembre[]
+  dernierUtilisateurs User[] @relation("UserDernierProgramme")
+  chantiers        Chantier[]
+  rmds             Rmd[]
+  raids            Raid[]
+  raidCodeSequences RaidCodeSequence[]
+  comites          Comite[]
+  comiteParametres ComiteParametre[]
+  settings         Settings?
+  statusConfigs    StatusConfig[]
+  raidFieldOptions RaidFieldOption[]
+  adherences       Adherence[]
+  jalonTemplates   JalonTemplate[]
+  ressources       ProgrammeRessource[]
+
+  @@index([is_active])
+}
+
+/// Role of a shared user inside one programme. Platform Admin (User.role) sees every programme.
+model ProgrammeMembre {
+  id          String    @id @default(uuid())
+  userId      String
+  programmeId String
+  roleCode    String
+  is_active   Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  programme   Programme @relation(fields: [programmeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, programmeId])
+  @@index([programmeId])
+  @@index([userId])
+}
+
 model Chantier {
   id                     String                 @id @default(uuid())
-  code                   String                 @unique
+  programmeId            String
+  code                   String
   nom                    String
   description            String                 @default("")
   /// SharePoint (or other) documentation space URL
@@ -47,16 +94,24 @@ model Chantier {
   consultationUsers      UserChantierConsultation[]
   /// Functional (programme) team for this chantier — auto-created 1:1.
   equipeFonctionnelle    Equipe?
+  programme              Programme              @relation(fields: [programmeId], references: [id], onDelete: Restrict)
+
+  @@unique([programmeId, code])
+  @@index([programmeId])
 }
 
 model Rmd {
   id          String        @id @default(uuid())
+  programmeId String
   nom_complet String
   domaine     String
   suppleant   String        @default("")
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
   chantiers   ChantierRmd[]
+  programme   Programme     @relation(fields: [programmeId], references: [id], onDelete: Restrict)
+
+  @@index([programmeId])
 }
 
 model ChantierRmd {
@@ -106,8 +161,21 @@ model Ressource {
   saisiesTemps        SaisieTemps[]
   raidCommentMentions RaidCommentMention[]
   user                User?
+  programmeLiens      ProgrammeRessource[]
 
   @@index([equipeHierarchieId])
+}
+
+/// Mobilisation d'une personne (fiche ressource) sur un ou plusieurs programmes.
+model ProgrammeRessource {
+  ressourceId String
+  programmeId String
+  createdAt   DateTime  @default(now())
+  ressource   Ressource @relation(fields: [ressourceId], references: [id], onDelete: Cascade)
+  programme   Programme @relation(fields: [programmeId], references: [id], onDelete: Cascade)
+
+  @@id([ressourceId, programmeId])
+  @@index([programmeId])
 }
 
 /// Functional multi-team membership for a resource (in addition to hierarchical team).
@@ -144,6 +212,8 @@ model User {
   ressourceId     String?    @unique
   failed_attempts Int        @default(0)
   dashboard_type  String     @default("complete")
+  /// Last programme opened. Skips the chooser when it is still allowed.
+  dernierProgrammeId String?
   /// In-app RAID change noise: chantier (leadership, default) | mine (assignee only)
   notif_raid_changes String  @default("chantier")
   locked_until    DateTime?
@@ -155,6 +225,10 @@ model User {
   notifications   Notification[]
   consultationChantiers UserChantierConsultation[]
   favoris         FavoriChantier[]
+  dernierProgramme Programme? @relation("UserDernierProgramme", fields: [dernierProgrammeId], references: [id], onDelete: SetNull)
+  programmeMembres ProgrammeMembre[]
+
+  @@index([dernierProgrammeId])
 }
 
 /// Extra chantiers the user may consult (read-only). Membership still wins.
@@ -294,8 +368,9 @@ model MembreEquipe {
 
 model Raid {
   id                     String     @id @default(uuid())
+  programmeId            String
   /// Human-readable code e.g. A_00001, R_00042 (letter by type + 5-digit seq). Immutable after create.
-  code                   String     @unique
+  code                   String
   type                   String
   intitule               String
   description            String     @default("")
@@ -341,6 +416,7 @@ model Raid {
   createdByName          String     @default("")
   createdAt              DateTime   @default(now())
   updatedAt              DateTime   @updatedAt
+  programme              Programme  @relation(fields: [programmeId], references: [id], onDelete: Restrict)
   comite                 Comite?    @relation(fields: [comiteId], references: [id])
   responsableRessource   Ressource? @relation(fields: [responsableRessourceId], references: [id])
   chantier               Chantier?  @relation(fields: [chantierId], references: [id])
@@ -352,6 +428,8 @@ model Raid {
   /// Incoming shares with other chantier functional teams (not the owner team).
   partages               RaidPartage[]
 
+  @@unique([programmeId, code])
+  @@index([programmeId])
   @@index([code])
   @@index([responsableRessourceId])
   @@index([equipeId])
@@ -361,10 +439,14 @@ model Raid {
   @@index([risqueLieId])
 }
 
-/// Per-type autoincrement for Raid.code (Action→A_, Risque→R_, …).
+/// Per-programme, per-type autoincrement for Raid.code (Action→A_, Risque→R_, …).
 model RaidCodeSequence {
-  type String @id
-  last Int    @default(0)
+  programmeId String
+  type        String
+  last        Int       @default(0)
+  programme   Programme @relation(fields: [programmeId], references: [id], onDelete: Cascade)
+
+  @@id([programmeId, type])
 }
 
 /// Collaborative discussion thread on a RAID entry (Jira-style).
@@ -435,6 +517,7 @@ model RaidAuditLog {
 
 model Comite {
   id                 String    @id @default(uuid())
+  programmeId        String
   instance           String
   numero             Int
   date               DateTime
@@ -451,8 +534,10 @@ model Comite {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
   chantier           Chantier? @relation(fields: [chantierId], references: [id], onDelete: Restrict)
+  programme          Programme @relation(fields: [programmeId], references: [id], onDelete: Restrict)
   raids              Raid[]
 
+  @@index([programmeId])
   @@index([chantierId])
   @@index([instance, chantierId])
   @@index([createdByUserId])
@@ -464,7 +549,8 @@ model Comite {
 /// - fonctionnelle: chantier programme team (1:1 with Chantier, auto-created)
 model Equipe {
   id          String            @id @default(uuid())
-  name        String            @unique
+  /// Unique among institutional teams only (partial index). Functional names may repeat across programmes.
+  name        String
   description String            @default("")
   position    Int               @default(0)
   is_active   Boolean           @default(true)
@@ -508,7 +594,8 @@ model EquipeRaidCategorieAccess {
 /// Parameter table for committee types (instances) — admin-managed catalog.
 model ComiteParametre {
   id          String   @id @default(uuid())
-  name        String   @unique
+  programmeId String
+  name        String
   description String   @default("")
   frequency   String   @default("")
   /// gouvernance | operationnel
@@ -524,8 +611,11 @@ model ComiteParametre {
   is_active   Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
-  equipe      Equipe?  @relation(fields: [equipeId], references: [id], onDelete: SetNull)
+  equipe      Equipe?   @relation(fields: [equipeId], references: [id], onDelete: SetNull)
+  programme   Programme @relation(fields: [programmeId], references: [id], onDelete: Restrict)
 
+  @@unique([programmeId, name])
+  @@index([programmeId])
   @@index([position])
   @@index([is_active])
   @@index([equipeId])
@@ -534,6 +624,7 @@ model ComiteParametre {
 
 model Settings {
   id                       Int    @id @default(autoincrement())
+  programmeId              String @unique
   seuil_relance_jours      Int    @default(3)
   seuil_qa_critique_heures Int    @default(48)
   poids_precadrage         Int    @default(10)
@@ -543,32 +634,39 @@ model Settings {
   /// Gouvernance create/update/delete workstream & activité chantier:
   /// "libre" | "alignee_jalon" (mêmes caps workflow que le jalon)
   planning_detail_gouvernance String @default("libre")
+  programme                   Programme @relation(fields: [programmeId], references: [id], onDelete: Restrict)
 }
 
 model StatusConfig {
-  id        String   @id @default(uuid())
-  type      String
+  id          String   @id @default(uuid())
+  programmeId String
+  type        String
   label     String
   color     String   @default("#6b7280")
   position  Int      @default(0)
-  createdAt DateTime @default(now())
+  createdAt   DateTime @default(now())
+  programme   Programme @relation(fields: [programmeId], references: [id], onDelete: Restrict)
 
-  @@unique([type, label])
+  @@unique([programmeId, type, label])
+  @@index([programmeId])
   @@index([type, position])
 }
 
 /// Parametrable RAID dropdown catalogs (Catégorie / Domaine) — admin-managed in /settings.
 model RaidFieldOption {
-  id        String   @id @default(uuid())
+  id          String   @id @default(uuid())
+  programmeId String
   /// "categorie" | "domaine"
-  kind      String
+  kind        String
   label     String
   color     String   @default("#6b7280")
   position  Int      @default(0)
   createdAt DateTime @default(now())
   equipeCategorieAccess EquipeRaidCategorieAccess[]
+  programme             Programme @relation(fields: [programmeId], references: [id], onDelete: Restrict)
 
-  @@unique([kind, label])
+  @@unique([programmeId, kind, label])
+  @@index([programmeId])
   @@index([kind, position])
 }
 
@@ -591,7 +689,8 @@ model SaisieTemps {
 
 model Adherence {
   id                     String    @id @default(uuid())
-  code                   String    @unique
+  programmeId            String
+  code                   String
   chantierSourceId       String
   /// Libellé si transverse (tous chantiers) — pas de lignes AdherenceDependant.
   chantierDependantLabel String    @default("")
@@ -618,8 +717,11 @@ model Adherence {
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
   chantierSource         Chantier  @relation("AdherenceSource", fields: [chantierSourceId], references: [id])
+  programme              Programme @relation(fields: [programmeId], references: [id], onDelete: Restrict)
   dependants             AdherenceDependant[]
 
+  @@unique([programmeId, code])
+  @@index([programmeId])
   @@index([chantierSourceId])
   @@index([criticite])
   @@index([statut])
@@ -707,6 +809,7 @@ model Activite {
 
 model JalonTemplate {
   id          String               @id @default(uuid())
+  programmeId String
   phase       String
   nom         String
   ordre       Int                  @default(0)
@@ -714,7 +817,9 @@ model JalonTemplate {
   createdAt   DateTime             @default(now())
   updatedAt   DateTime             @updatedAt
   workstreams WorkstreamTemplate[]
+  programme   Programme            @relation(fields: [programmeId], references: [id], onDelete: Restrict)
 
+  @@index([programmeId])
   @@index([phase])
 }
 

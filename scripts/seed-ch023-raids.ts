@@ -304,7 +304,7 @@ async function main() {
         { code: { contains: "023", mode: "insensitive" } },
       ],
     },
-    select: { id: true, code: true, nom: true },
+    select: { id: true, code: true, nom: true, programmeId: true },
   });
 
   if (!chantier) {
@@ -356,7 +356,7 @@ async function main() {
   for (let i = 0; i < SEEDS.length; i++) {
     const seed = SEEDS[i];
     const acteur = acteursUniques[i % acteursUniques.length];
-    const code = await allocateNextRaidCode(seed.type, prisma);
+    const code = await allocateNextRaidCode(seed.type, prisma, chantier.programmeId);
     const team = await resolveRaidEquipeId({
       responsableRessourceId: acteur.id,
       chantierId: chantier.id,
@@ -365,6 +365,7 @@ async function main() {
 
     const row = await prisma.raid.create({
       data: {
+        programmeId: chantier.programmeId,
         code,
         type: seed.type,
         intitule: seed.intitule,

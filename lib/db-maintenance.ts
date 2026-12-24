@@ -1,5 +1,10 @@
 import pg from "pg";
 import { rowsToCsv } from "@/lib/csv-data-admin";
+import {
+  INITIAL_PROGRAMME_CODE,
+  INITIAL_PROGRAMME_ID,
+  INITIAL_PROGRAMME_LIBELLE,
+} from "@/lib/programme-constants";
 
 const { Client } = pg;
 
@@ -744,6 +749,28 @@ export async function insertDumpTable(table: TableDump): Promise<number> {
   });
 }
 
+/** Old dumps have no programmeId. Attach them to the initial portfolio, creating it if truncate removed it. */
+async function ensureFallbackProgrammeId(client: pg.Client): Promise<string> {
+  const found = await client.query<{ id: string }>(
+    `SELECT id FROM "Programme"
+     ORDER BY (id = $1) DESC, "createdAt" ASC
+     LIMIT 1`,
+    [INITIAL_PROGRAMME_ID]
+  );
+  if (found.rows[0]?.id) return found.rows[0].id;
+  await client.query(
+    `INSERT INTO "Programme" (id, code, libelle, description, couleur, is_active, "createdAt", "updatedAt")
+     VALUES ($1, $2, $3, $4, '#0A3C74', true, NOW(), NOW())`,
+    [
+      INITIAL_PROGRAMME_ID,
+      INITIAL_PROGRAMME_CODE,
+      INITIAL_PROGRAMME_LIBELLE,
+      "Programme recréé lors d'un import de dump antérieur au multi-programme.",
+    ]
+  );
+  return INITIAL_PROGRAMME_ID;
+}
+
 async function insertDumpTableWithClient(
   client: pg.Client,
   schema: string,
@@ -757,6 +784,15 @@ async function insertDumpTableWithClient(
 
   // Only insert columns that exist in the live schema (dump may be older/newer)
   const columns = table.columns.filter((c) => metaByName.has(c));
+  let fallbackProgrammeId: string | null = null;
+  if (
+    metaByName.has("programmeId") &&
+    !columns.includes("programmeId") &&
+    table.name !== "Programme"
+  ) {
+    fallbackProgrammeId = await ensureFallbackProgrammeId(client);
+    columns.push("programmeId");
+  }
   if (columns.length === 0) {
     throw new Error(
       `Table « ${table.name} » : aucune colonne du dump ne correspond au schéma actuel.`
@@ -784,9 +820,12 @@ async function insertDumpTableWithClient(
       })
       .join(", ");
 
-    const values = colIndexes.map((srcIdx, i) => {
-      const colName = columns[i];
+    const values = columns.map((colName, i) => {
       const udt = metaByName.get(colName)!.udt;
+      if (colName === "programmeId" && fallbackProgrammeId && !table.columns.includes("programmeId")) {
+        return fallbackProgrammeId;
+      }
+      const srcIdx = colIndexes[i] ?? table.columns.indexOf(colName);
       return coerceForInsert(row[srcIdx], udt);
     });
 

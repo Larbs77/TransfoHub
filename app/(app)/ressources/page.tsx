@@ -2,6 +2,7 @@ import { getRessources } from "@/app/(app)/actions";
 import { getEquipesForSelect } from "@/app/(app)/admin/equipes/actions";
 import { getActiveRolesForSelect } from "@/app/(app)/admin/roles/actions";
 import { getSession, requirePageAccess } from "@/lib/auth";
+import { listActiveProgrammes } from "@/lib/programme";
 import { RessourcesList } from "@/components/ressources-list";
 
 export default async function RessourcesPage() {
@@ -9,7 +10,7 @@ export default async function RessourcesPage() {
   const session = await getSession();
   const canCreateAccount = session.role === "Admin";
 
-  const [ressources, equipesInstitutionnelles, equipesFonctionnelles, activeRoles] =
+  const [ressources, equipesInstitutionnelles, equipesFonctionnelles, activeRoles, programmes] =
     await Promise.all([
       getRessources(),
       getEquipesForSelect({
@@ -23,6 +24,7 @@ export default async function RessourcesPage() {
       canCreateAccount
         ? getActiveRolesForSelect().catch(() => [])
         : Promise.resolve([]),
+      listActiveProgrammes(),
     ]);
 
   const equipes = [...equipesInstitutionnelles, ...equipesFonctionnelles];
@@ -33,6 +35,8 @@ export default async function RessourcesPage() {
       equipes={equipes}
       activeRoles={activeRoles}
       canCreateAccount={canCreateAccount}
+      programmes={programmes}
+      activeProgrammeId={session.programmeActifId ?? ""}
     />
   );
 }

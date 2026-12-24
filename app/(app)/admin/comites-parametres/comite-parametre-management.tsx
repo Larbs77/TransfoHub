@@ -634,7 +634,9 @@ export function ComiteParametreManagement({
             <Button
               type="button"
               disabled={
-                isPending || !form.name.trim() || !form.equipeId
+                isPending ||
+                !form.name.trim() ||
+                (!isComiteNiveauOperationnel(form.niveau) && !form.equipeId)
               }
               onClick={handleSave}
             >

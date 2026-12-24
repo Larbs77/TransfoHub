@@ -2,6 +2,11 @@
 
 import { prisma } from "@/lib/prisma";
 import {
+  readActiveProgrammeId,
+  setRessourceProgrammes,
+} from "@/lib/programme";
+import { prismaUnscoped } from "@/lib/prisma";
+import {
   requirePageAccess,
   hashPassword,
   validatePasswordComplexity,
@@ -66,7 +71,12 @@ export async function getUsers() {
             select: { equipe: { select: { id: true, name: true } } },
           },
           membres: { select: { chantierId: true } },
+          programmeLiens: { select: { programmeId: true } },
         },
+      },
+      programmeMembres: {
+        where: { is_active: true },
+        select: { programmeId: true, roleCode: true },
       },
       consultationChantiers: {
         select: {
@@ -128,6 +138,7 @@ export async function getRessourcesWithoutAccount() {
       telephone: true,
       type: true,
       equipeHierarchieId: true,
+      programmeLiens: { select: { programmeId: true } },
     },
   });
 }
@@ -148,7 +159,9 @@ export type NewRessourcePayload = {
 export async function createUser(data: {
   username: string;
   password: string;
-  role: string;
+  platformAdmin?: boolean;
+  /** Role per programme the person is mobilized on. Empty role = no access. */
+  programmeRoles?: { programmeId: string; roleCode: string }[];
   /** Link to an existing resource without account (required if not creating resource). */
   ressourceId?: string | null;
   /** Create a new resource and attach the account. */
@@ -160,13 +173,6 @@ export async function createUser(data: {
   const username = data.username.trim();
   if (!username) throw new Error("Le nom d'utilisateur est obligatoire.");
   await assertUsernameAvailable(username);
-
-  const appRole = await prisma.appRole.findUnique({
-    where: { code: data.role },
-  });
-  if (!appRole || !appRole.is_active) {
-    throw new Error("Rôle invalide ou désactivé.");
-  }
 
   const complexityError = validatePasswordComplexity(data.password);
   if (complexityError) throw new Error(complexityError);
@@ -186,7 +192,7 @@ export async function createUser(data: {
 
   const password_hash = await hashPassword(data.password);
 
-  await prisma.$transaction(async (tx) => {
+  const createdUserId = await prisma.$transaction(async (tx) => {
     let ressourceId: string;
     let identity: {
       first_name: string;
@@ -242,6 +248,12 @@ export async function createUser(data: {
           })),
         });
       }
+      const openProgrammeId = await readActiveProgrammeId();
+      await setRessourceProgrammes(
+        tx,
+        created.id,
+        openProgrammeId ? [openProgrammeId] : []
+      );
       ressourceId = created.id;
       identity = identityFromRessource(created);
     }
@@ -250,7 +262,7 @@ export async function createUser(data: {
       data: {
         username,
         password_hash,
-        role: data.role,
+        role: data.platformAdmin ? "Admin" : "PMO_Chantier",
         must_change_pwd: true,
         ressourceId,
         ...identity,
@@ -262,7 +274,10 @@ export async function createUser(data: {
       data.consultationChantierIds,
       ressourceId
     );
+    return createdUser.id;
   });
+
+  await saveProgrammeRoles(createdUserId, data.programmeRoles ?? []);
 
   revalidatePath("/admin/users");
   revalidatePath("/ressources");
@@ -275,7 +290,8 @@ export async function updateUserProfile(
     last_name: string;
     phone: string;
     email: string;
-    role?: string;
+    platformAdmin?: boolean;
+    programmeRoles?: { programmeId: string; roleCode: string }[];
     dashboard_type?: "complete" | "limited";
     /** Changing linked resource is not supported when identity lives on ressource. */
     ressourceId?: string | null;
@@ -288,19 +304,6 @@ export async function updateUserProfile(
   if (emailError) throw new Error(emailError);
   const phoneError = validatePhone(data.phone);
   if (phoneError) throw new Error(phoneError);
-
-  if (data.role) {
-    const appRole = await prisma.appRole.findUnique({
-      where: { code: data.role },
-    });
-    if (!appRole || !appRole.is_active) {
-      // Allow keeping current role even if inactive
-      const current = await prisma.user.findUnique({ where: { id } });
-      if (!current || current.role !== data.role) {
-        throw new Error("Rôle invalide ou désactivé.");
-      }
-    }
-  }
 
   const current = await prisma.user.findUnique({
     where: { id },
@@ -321,7 +324,9 @@ export async function updateUserProfile(
         last_name,
         phone,
         email,
-        ...(data.role ? { role: data.role } : {}),
+        ...(data.platformAdmin === undefined
+          ? {}
+          : { role: data.platformAdmin ? "Admin" : "PMO_Chantier" }),
         ...(data.dashboard_type
           ? { dashboard_type: data.dashboard_type }
           : {}),
@@ -349,20 +354,57 @@ export async function updateUserProfile(
     );
   });
 
+  if (data.programmeRoles) await saveProgrammeRoles(id, data.programmeRoles);
+
   revalidatePath("/admin/users");
   revalidatePath("/ressources");
 }
 
-export async function updateUserRole(id: string, role: string) {
-  await requireUsersAdmin();
+async function saveProgrammeRoles(
+  userId: string,
+  programmeRoles: { programmeId: string; roleCode: string }[]
+) {
+  const user = await prismaUnscoped.user.findUnique({
+    where: { id: userId },
+    select: {
+      ressource: { select: { programmeLiens: { select: { programmeId: true } } } },
+    },
+  });
+  const allowed = new Set(
+    (user?.ressource?.programmeLiens ?? []).map((link) => link.programmeId)
+  );
+  const roles = await prismaUnscoped.appRole.findMany({
+    where: { is_active: true },
+    select: { code: true },
+  });
+  const roleCodes = new Set(roles.map((role) => role.code));
 
-  const appRole = await prisma.appRole.findUnique({ where: { code: role } });
-  if (!appRole || !appRole.is_active) {
-    throw new Error("Rôle invalide ou désactivé.");
-  }
-
-  await prisma.user.update({ where: { id }, data: { role } });
-  revalidatePath("/admin/users");
+  await prismaUnscoped.$transaction(async (tx) => {
+    for (const row of programmeRoles) {
+      if (!allowed.has(row.programmeId)) {
+        throw new Error("Ce programme n'est pas coché sur la fiche ressource.");
+      }
+      if (!row.roleCode) {
+        await tx.programmeMembre.deleteMany({
+          where: { userId, programmeId: row.programmeId },
+        });
+        continue;
+      }
+      if (!roleCodes.has(row.roleCode)) {
+        throw new Error("Rôle invalide ou désactivé.");
+      }
+      await tx.programmeMembre.upsert({
+        where: { userId_programmeId: { userId, programmeId: row.programmeId } },
+        create: {
+          userId,
+          programmeId: row.programmeId,
+          roleCode: row.roleCode,
+          is_active: true,
+        },
+        update: { roleCode: row.roleCode, is_active: true },
+      });
+    }
+  });
 }
 
 export async function updateDashboardType(

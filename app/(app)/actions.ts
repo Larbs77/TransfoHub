@@ -1,6 +1,14 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { readActiveProgrammeId, setRessourceProgrammes } from "@/lib/programme";
+
+async function requireActiveProgrammeId(): Promise<string> {
+  const id = await readActiveProgrammeId();
+  if (!id) throw new Error("Aucun programme actif.");
+  return id;
+}
+import { getProgrammeSettings } from "@/lib/programme-settings";
 import { revalidatePath } from "next/cache";
 import { PHASES } from "@/lib/jalon-labels";
 import {
@@ -120,7 +128,7 @@ const PHASE_TO_STATUT: Record<string, string> = {
 };
 
 async function recalculateChantierProgress(chantierId: string) {
-  const settings = await prisma.settings.findFirst({ where: { id: 1 } });
+  const settings = await getProgrammeSettings();
   const jalons = await prisma.jalon.findMany({
     where: { chantierId },
     select: { phase: true, statut: true },
@@ -304,7 +312,7 @@ async function resolveRisqueLieId(
 
 export async function getSettings() {
   await requireAuth();
-  return prisma.settings.findFirst({ where: { id: 1 } });
+  return getProgrammeSettings();
 }
 
 const chantierRefSelect = {
@@ -1579,7 +1587,7 @@ export async function getAlerts() {
   const chantierIds = await getUserChantierIds(session);
   const chantierScope = chantierIds === "all" ? {} : { chantierId: { in: chantierIds } };
   const now = new Date();
-  const settings = await prisma.settings.findFirst({ where: { id: 1 } });
+  const settings = await getProgrammeSettings();
   const seuilQaHeures = settings?.seuil_qa_critique_heures ?? 48;
 
   const [actions, criticalQuestions] = await Promise.all([
@@ -1970,8 +1978,10 @@ export async function createChantier(data: {
       );
     }
   }
+  const programmeId = await requireActiveProgrammeId();
   const created = await prisma.chantier.create({
     data: {
+      programmeId,
       code: data.code,
       nom: data.nom,
       description: data.description,
@@ -2208,7 +2218,7 @@ export async function createRaid(data: {
     if (!comite) throw new Error("Comité introuvable.");
     assertComiteSeanceActive(comite);
     if (comite.chantierId) chantierId = comite.chantierId;
-    const param = await prisma.comiteParametre.findUnique({
+    const param = await prisma.comiteParametre.findFirst({
       where: { name: comite.instance },
       select: { niveau: true },
     });
@@ -2247,8 +2257,10 @@ export async function createRaid(data: {
     ? new Date(data.date_echeance_actualisee)
     : echeanceInitiale;
   const closedOnCreate = isRaidClosed(data.statut);
+  const programmeId = await requireActiveProgrammeId();
   const created = await prisma.raid.create({
     data: {
+      programmeId,
       code,
       type: data.type,
       intitule: data.intitule,
@@ -2866,7 +2878,9 @@ export async function createRmd(data: {
   suppleant: string;
 }) {
   await requirePageWrite("/rmds");
-  await prisma.rmd.create({ data });
+  await prisma.rmd.create({
+    data: { ...data, programmeId: await requireActiveProgrammeId() },
+  });
   revalidatePath("/");
   revalidatePath("/rmds");
 }
@@ -3074,7 +3088,7 @@ async function assertValidComiteInstance(
 ) {
   const name = instance.trim();
   if (!name) throw new Error("L'instance de comité est obligatoire.");
-  const param = await prisma.comiteParametre.findUnique({
+  const param = await prisma.comiteParametre.findFirst({
     where: { name },
   });
   if (!param) {
@@ -3125,6 +3139,7 @@ export async function createComite(data: {
   const actor = await getActorDisplay(session);
   await prisma.comite.create({
     data: {
+      programmeId: await requireActiveProgrammeId(),
       instance: param.name,
       numero: data.numero,
       date: new Date(data.date),
@@ -3255,15 +3270,23 @@ export async function updateSettings(data: {
     poids_cloture: data.poids_cloture,
   };
 
-  await prisma.settings.upsert({
-    where: { id: 1 },
-    update: payload,
-    create: {
-      id: 1,
-      ...payload,
-      planning_detail_gouvernance: "libre",
-    },
-  });
+  const programmeId = await readActiveProgrammeId();
+  if (!programmeId) throw new Error("Aucun programme actif.");
+  const currentSettings = await getProgrammeSettings();
+  if (currentSettings) {
+    await prisma.settings.update({
+      where: { id: currentSettings.id },
+      data: payload,
+    });
+  } else {
+    await prisma.settings.create({
+      data: {
+        programmeId,
+        ...payload,
+        planning_detail_gouvernance: "libre",
+      },
+    });
+  }
 
   // Recalculate all active chantiers since weights changed
   const chantiers = await prisma.chantier.findMany({
@@ -3287,16 +3310,18 @@ export async function updatePlanningDetailGouvernance(value: string) {
   );
   const gouvernance = normalizePlanningDetailGouvernance(value);
 
-  const existing = await prisma.settings.findFirst({ where: { id: 1 } });
+  const programmeId = await readActiveProgrammeId();
+  if (!programmeId) throw new Error("Aucun programme actif.");
+  const existing = await getProgrammeSettings();
   if (existing) {
     await prisma.settings.update({
-      where: { id: 1 },
+      where: { id: existing.id },
       data: { planning_detail_gouvernance: gouvernance },
     });
   } else {
     await prisma.settings.create({
       data: {
-        id: 1,
+        programmeId,
         planning_detail_gouvernance: gouvernance,
       },
     });
@@ -3323,7 +3348,9 @@ export async function createStatusConfig(data: {
   position: number;
 }) {
   await requireRole("Admin");
-  await prisma.statusConfig.create({ data });
+  await prisma.statusConfig.create({
+    data: { ...data, programmeId: await requireActiveProgrammeId() },
+  });
   revalidatePath("/settings");
   revalidatePath("/");
 }
@@ -3378,6 +3405,7 @@ export async function createRaidFieldOption(data: {
   if (!label) throw new Error("Libellé obligatoire");
   await prisma.raidFieldOption.create({
     data: {
+      programmeId: await requireActiveProgrammeId(),
       kind,
       label,
       color: data.color || "#6b7280",
@@ -3529,6 +3557,7 @@ const ressourcePeopleInclude = {
       last_login: true,
     },
   },
+  programmeLiens: { select: { programmeId: true } },
   _count: { select: { membres: true, raids: true } },
 } as const;
 
@@ -3619,20 +3648,27 @@ export async function createRessource(data: {
   profilId?: string | null;
   equipeHierarchieId: string;
   equipeFonctionnelleIds?: string[];
-  /** Optional app account creation (Admin only for roles other than default). */
+  /** Programmes where this person is mobilized. Defaults to the open programme. */
+  programmeIds?: string[];
+  /** Optional app account. Roles are set later on Utilisateurs. */
   createAccount?: {
     username: string;
     password: string;
-    role: string;
   } | null;
 }) {
   await requirePageWrite("/ressources");
   const equipeHierarchieId = await assertEquipeHierarchie(data.equipeHierarchieId);
 
   if (data.createAccount) {
-    // Account creation is admin-gated (role assignment)
     await requireRole("Admin");
   }
+  const openProgrammeId = await readActiveProgrammeId();
+  const programmeIds =
+    data.programmeIds && data.programmeIds.length > 0
+      ? data.programmeIds
+      : openProgrammeId
+        ? [openProgrammeId]
+        : [];
 
   const ressource = await prisma.$transaction(async (tx) => {
     const created = await tx.ressource.create({
@@ -3649,6 +3685,7 @@ export async function createRessource(data: {
         equipeHierarchieId,
       },
     });
+    await setRessourceProgrammes(tx, created.id, programmeIds);
 
     const fnIds = data.equipeFonctionnelleIds ?? [];
     if (fnIds.length > 0) {
@@ -3665,13 +3702,6 @@ export async function createRessource(data: {
       if (!username) throw new Error("Le nom d'utilisateur est obligatoire.");
       await assertUsernameAvailable(username, { db: tx });
 
-      const appRole = await tx.appRole.findUnique({
-        where: { code: data.createAccount.role },
-      });
-      if (!appRole || !appRole.is_active) {
-        throw new Error("Rôle invalide ou désactivé.");
-      }
-
       const complexityError = validatePasswordComplexity(data.createAccount.password);
       if (complexityError) throw new Error(complexityError);
 
@@ -3681,7 +3711,7 @@ export async function createRessource(data: {
         data: {
           username,
           password_hash,
-          role: data.createAccount.role,
+          role: "PMO_Chantier",
           must_change_pwd: true,
           ressourceId: created.id,
           ...identity,
@@ -3712,10 +3742,15 @@ export async function updateRessource(
     profilId?: string | null;
     equipeHierarchieId: string;
     equipeFonctionnelleIds?: string[];
+    programmeIds?: string[];
   }
 ) {
   await requirePageWrite("/ressources");
   const equipeHierarchieId = await assertEquipeHierarchie(data.equipeHierarchieId);
+  const openProgrammeId = await readActiveProgrammeId();
+  const programmeIds =
+    data.programmeIds ??
+    (openProgrammeId ? [openProgrammeId] : []);
 
   await prisma.$transaction(async (tx) => {
     const updated = await tx.ressource.update({
@@ -3734,6 +3769,7 @@ export async function updateRessource(
       },
     });
 
+    await setRessourceProgrammes(tx, id, programmeIds);
     await tx.ressourceEquipeFonctionnelle.deleteMany({ where: { ressourceId: id } });
     const fnIds = [...new Set((data.equipeFonctionnelleIds ?? []).filter(Boolean))];
     if (fnIds.length > 0) {
@@ -3758,7 +3794,7 @@ export async function updateRessource(
 
 export async function createAccountForRessource(
   ressourceId: string,
-  data: { username: string; password: string; role: string }
+  data: { username: string; password: string }
 ) {
   await requireRole("Admin");
 
@@ -3775,22 +3811,17 @@ export async function createAccountForRessource(
   if (!username) throw new Error("Le nom d'utilisateur est obligatoire.");
   await assertUsernameAvailable(username);
 
-  const appRole = await prisma.appRole.findUnique({ where: { code: data.role } });
-  if (!appRole || !appRole.is_active) {
-    throw new Error("Rôle invalide ou désactivé.");
-  }
-
   const complexityError = validatePasswordComplexity(data.password);
   if (complexityError) throw new Error(complexityError);
 
   const password_hash = await hashPassword(data.password);
   const identity = identityFromRessource(ressource);
 
-  await prisma.user.create({
+  const createdAccount = await prisma.user.create({
     data: {
       username,
       password_hash,
-      role: data.role,
+      role: "PMO_Chantier",
       must_change_pwd: true,
       ressourceId: ressource.id,
       ...identity,
@@ -4965,7 +4996,7 @@ export async function getJalonWorkflowUiState(chantierId: string) {
   );
 
   const caps = await getSessionJalonWorkflowCaps(session);
-  const settings = await prisma.settings.findFirst({ where: { id: 1 } });
+  const settings = await getProgrammeSettings();
   const detailGouvernance = normalizePlanningDetailGouvernance(
     settings?.planning_detail_gouvernance
   );
@@ -5173,7 +5204,9 @@ export async function createJalonTemplate(data: {
   offsetPct: number;
 }) {
   await requireRole("Admin");
-  await prisma.jalonTemplate.create({ data });
+  await prisma.jalonTemplate.create({
+    data: { ...data, programmeId: await requireActiveProgrammeId() },
+  });
   revalidatePath("/settings");
 }
 
@@ -5400,11 +5433,13 @@ export async function confirmImportJalonTemplateExcel(base64: string): Promise<{
     };
   }
 
+  const programmeId = await requireActiveProgrammeId();
   await prisma.$transaction(async (tx) => {
-    await tx.jalonTemplate.deleteMany();
+    await tx.jalonTemplate.deleteMany({ where: { programmeId } });
     for (const j of parsed.jalons) {
       await tx.jalonTemplate.create({
         data: {
+          programmeId,
           phase: j.phase,
           nom: j.nom,
           ordre: j.ordre,
@@ -5458,7 +5493,7 @@ async function getPlanningDetailMode(
   const { normalizePlanningDetailGouvernance, PLANNING_DETAIL_GOUVERNANCE } =
     await import("@/lib/planning-coherence");
 
-  const settings = await prisma.settings.findFirst({ where: { id: 1 } });
+  const settings = await getProgrammeSettings();
   const gouv = normalizePlanningDetailGouvernance(
     settings?.planning_detail_gouvernance
   );
@@ -6216,6 +6251,7 @@ export async function createAdherence(data: {
   const { isTransverse, dependantIds } = await prepareAdherenceWrite(data);
   await prisma.adherence.create({
     data: {
+      programmeId: await requireActiveProgrammeId(),
       code: data.code,
       chantierSourceId: data.chantierSourceId,
       chantierDependantLabel: isTransverse

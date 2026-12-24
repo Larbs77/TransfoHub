@@ -52,7 +52,6 @@ import { UserAvatar } from "@/components/user-avatar";
 import {
   createUser,
   updateUserProfile,
-  updateUserRole,
   updateDashboardType,
   toggleUserActive,
   resetUserPassword,
@@ -87,7 +86,9 @@ type UserRow = {
     equipeHierarchie?: { id: string; name: string } | null;
     equipesFonctionnelles?: { equipe: { id: string; name: string } }[];
     membres?: { chantierId: string }[];
+    programmeLiens?: { programmeId: string }[];
   } | null;
+  programmeMembres?: { programmeId: string; roleCode: string }[];
   consultationChantiers?: {
     chantierId: string;
     chantier: { id: string; code: string; nom: string };
@@ -110,7 +111,10 @@ type RessourceOption = {
   telephone: string;
   type: string;
   equipeHierarchieId: string | null;
+  programmeLiens?: { programmeId: string }[];
 };
+
+type ProgrammeOption = { id: string; libelle: string };
 
 type EquipeOption = {
   id: string;
@@ -129,7 +133,6 @@ type ProfileForm = {
   last_name: string;
   phone: string;
   email: string;
-  role: string;
   dashboard_type: "complete" | "limited";
 };
 
@@ -224,12 +227,16 @@ export function UserManagement({
   equipes,
   activeRoles,
   chantiers = [],
+  programmes = [],
+  activeProgrammeId = "",
 }: {
   initialUsers: UserRow[];
   ressourcesDisponibles: RessourceOption[];
   equipes: EquipeOption[];
   activeRoles: ActiveRole[];
   chantiers?: ChantierOption[];
+  programmes?: ProgrammeOption[];
+  activeProgrammeId?: string;
 }) {
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
@@ -247,11 +254,6 @@ export function UserManagement({
   const [showResetPwd, setShowResetPwd] = useState<UserRow | null>(null);
   const [showDelete, setShowDelete] = useState<UserRow | null>(null);
 
-  const defaultRoleCode =
-    activeRoles.find((r) => r.code === "PMO_Chantier")?.code ??
-    activeRoles[0]?.code ??
-    "";
-
   const activeEquipes = useMemo(
     () => equipes.filter((e) => e.is_active),
     [equipes]
@@ -260,7 +262,10 @@ export function UserManagement({
   // Add form state
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
-  const [newRole, setNewRole] = useState<string>(defaultRoleCode);
+  const [newPlatformAdmin, setNewPlatformAdmin] = useState(false);
+  const [newRoles, setNewRoles] = useState<Record<string, string>>({});
+  const [editPlatformAdmin, setEditPlatformAdmin] = useState(false);
+  const [editRoles, setEditRoles] = useState<Record<string, string>>({});
   const [ressourceMode, setRessourceMode] = useState<"existing" | "new">(
     "existing"
   );
@@ -283,9 +288,20 @@ export function UserManagement({
     last_name: "",
     phone: "",
     email: "",
-    role: "",
     dashboard_type: "complete",
   });
+
+  const programmeLabel = (id: string) =>
+    programmes.find((p) => p.id === id)?.libelle ?? id;
+
+  const createProgrammeIds =
+    ressourceMode === "existing"
+      ? ressourcesDisponibles.find((r) => r.id === newRessourceId)?.programmeLiens?.map(
+          (link) => link.programmeId
+        ) ?? []
+      : activeProgrammeId
+        ? [activeProgrammeId]
+        : [];
 
   const roleMeta = (code: string) =>
     activeRoles.find((r) => r.code === code) ?? {
@@ -329,7 +345,12 @@ export function UserManagement({
           u.ressource?.nom_complet.toLowerCase().includes(q)
       );
     }
-    if (roleFilter !== "all") list = list.filter((u) => u.role === roleFilter);
+    if (roleFilter === "Admin") list = list.filter((u) => u.role === "Admin");
+    else if (roleFilter !== "all") {
+      list = list.filter((u) =>
+        (u.programmeMembres ?? []).some((m) => m.roleCode === roleFilter)
+      );
+    }
     list.sort((a, b) => {
       let cmp = 0;
       if (sortKey === "username") cmp = a.username.localeCompare(b.username);
@@ -365,7 +386,8 @@ export function UserManagement({
   const resetAddForm = () => {
     setNewUsername("");
     setNewPassword("");
-    setNewRole(defaultRoleCode);
+    setNewPlatformAdmin(false);
+    setNewRoles({});
     setRessourceMode(
       ressourcesDisponibles.length > 0 ? "existing" : "new"
     );
@@ -386,9 +408,14 @@ export function UserManagement({
       last_name: user.last_name ?? "",
       phone: user.phone ?? "",
       email: user.email ?? "",
-      role: user.role,
       dashboard_type: (user.dashboard_type as "complete" | "limited") || "complete",
     });
+    setEditPlatformAdmin(user.role === "Admin");
+    setEditRoles(
+      Object.fromEntries(
+        (user.programmeMembres ?? []).map((m) => [m.programmeId, m.roleCode])
+      )
+    );
     setEditConsultationIds(
       (user.consultationChantiers ?? []).map((c) => c.chantierId)
     );
@@ -402,7 +429,11 @@ export function UserManagement({
         await createUser({
           username: newUsername.trim(),
           password: newPassword,
-          role: newRole,
+          platformAdmin: newPlatformAdmin,
+          programmeRoles: createProgrammeIds.map((programmeId) => ({
+            programmeId,
+            roleCode: newRoles[programmeId] ?? "",
+          })),
           ressourceId:
             ressourceMode === "existing" ? newRessourceId || null : null,
           newRessource:
@@ -437,7 +468,13 @@ export function UserManagement({
           last_name: editForm.last_name,
           phone: editForm.phone,
           email: editForm.email,
-          role: editForm.role,
+          platformAdmin: editPlatformAdmin,
+          programmeRoles: (showEdit.ressource?.programmeLiens ?? []).map(
+            (link) => ({
+              programmeId: link.programmeId,
+              roleCode: editRoles[link.programmeId] ?? "",
+            })
+          ),
           dashboard_type: editForm.dashboard_type,
           consultationChantierIds: editConsultationIds,
         });
@@ -687,33 +724,37 @@ export function UserManagement({
                         </div>
                       </td>
                       <td className="px-3 py-2">
-                        <Select
-                          value={user.role}
-                          onValueChange={(val) =>
-                            startTransition(() =>
-                              updateUserRole(user.id, val)
-                            )
-                          }
-                        >
-                          <SelectTrigger className="h-7 w-[180px] text-xs">
-                            <div className="flex items-center gap-1.5">
+                        <div className="space-y-1">
+                          {user.role === "Admin" && (
+                            <Badge variant="outline" className="text-[10px]">
+                              Plateforme
+                            </Badge>
+                          )}
+                          {(user.programmeMembres ?? []).length === 0 &&
+                            user.role !== "Admin" && (
+                              <span className="text-xs text-muted-foreground">
+                                Aucun rôle
+                              </span>
+                            )}
+                          {(user.programmeMembres ?? []).map((membership) => (
+                            <div
+                              key={membership.programmeId}
+                              className="flex items-center gap-1.5 text-xs"
+                            >
                               <span
                                 className="inline-block size-2 rounded-full"
                                 style={{
-                                  backgroundColor: roleMeta(user.role).color,
+                                  backgroundColor: roleMeta(membership.roleCode)
+                                    .color,
                                 }}
                               />
-                              <SelectValue />
+                              <span className="text-muted-foreground">
+                                {programmeLabel(membership.programmeId)}
+                              </span>
+                              <span>{roleMeta(membership.roleCode).label}</span>
                             </div>
-                          </SelectTrigger>
-                          <SelectContent>
-                            {rolesForUser(user.role).map((r) => (
-                              <SelectItem key={r.code} value={r.code}>
-                                {r.label}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                          ))}
+                        </div>
                       </td>
                       <td className="px-3 py-2">
                         <Select
@@ -900,24 +941,56 @@ export function UserManagement({
                 L&apos;utilisateur devra le changer à la première connexion.
               </p>
             </div>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="size-4 accent-primary"
+                checked={newPlatformAdmin}
+                onChange={(event) => setNewPlatformAdmin(event.target.checked)}
+              />
+              Administrateur de la plateforme
+            </label>
             <div className="space-y-2">
-              <label className="text-sm font-medium">Rôle</label>
-              <Select
-                value={newRole}
-                onValueChange={(v) => setNewRole(v)}
-                disabled={activeRoles.length === 0}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Sélectionner un rôle" />
-                </SelectTrigger>
-                <SelectContent>
-                  {activeRoles.map((r) => (
-                    <SelectItem key={r.code} value={r.code}>
-                      {r.label}
-                    </SelectItem>
+              <p className="text-sm font-medium">Rôles par programme</p>
+              <p className="text-[11px] text-muted-foreground">
+                Les lignes viennent des programmes cochés sur la ressource. Sans rôle, le compte n&apos;ouvre pas ce programme.
+              </p>
+              {createProgrammeIds.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  Choisissez d&apos;abord une ressource mobilisée, ou créez-en une (elle sera rattachée au programme ouvert).
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {createProgrammeIds.map((programmeId) => (
+                    <div key={programmeId} className="grid grid-cols-2 gap-2">
+                      <div className="flex items-center text-sm">
+                        {programmeLabel(programmeId)}
+                      </div>
+                      <Select
+                        value={newRoles[programmeId] ?? "__none"}
+                        onValueChange={(value) =>
+                          setNewRoles((current) => ({
+                            ...current,
+                            [programmeId]: value === "__none" ? "" : value,
+                          }))
+                        }
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder="Aucun accès" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none">Aucun accès</SelectItem>
+                          {activeRoles.map((role) => (
+                            <SelectItem key={role.code} value={role.code}>
+                              {role.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
                   ))}
-                </SelectContent>
-              </Select>
+                </div>
+              )}
             </div>
 
             <div className="space-y-2 rounded-md border p-3">
@@ -1050,8 +1123,13 @@ export function UserManagement({
               )}
             </div>
 
-            {activeRoles.find((r) => r.code === newRole)?.chantier_scope !==
-              "all" && (
+            {!newPlatformAdmin &&
+              Object.values(newRoles).some(
+                (code) =>
+                  code &&
+                  activeRoles.find((role) => role.code === code)?.chantier_scope !==
+                    "all"
+              ) && (
               <div className="space-y-2">
                 <label className="text-sm font-medium">
                   Chantiers en consultation
@@ -1088,7 +1166,6 @@ export function UserManagement({
                 isPending ||
                 !newUsername.trim() ||
                 !newPassword ||
-                !newRole ||
                 (ressourceMode === "existing" && !newRessourceId) ||
                 (ressourceMode === "new" &&
                   (!newResNom.trim() || !newResEquipeHier))
@@ -1189,25 +1266,55 @@ export function UserManagement({
                 />
               </div>
             </div>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="size-4 accent-primary"
+                checked={editPlatformAdmin}
+                onChange={(event) => setEditPlatformAdmin(event.target.checked)}
+              />
+              Administrateur de la plateforme
+            </label>
             <div className="space-y-2">
-              <label className="text-sm font-medium">Rôle</label>
-              <Select
-                value={editForm.role}
-                onValueChange={(v) =>
-                  setEditForm((f) => ({ ...f, role: v }))
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {rolesForUser(editForm.role).map((r) => (
-                    <SelectItem key={r.code} value={r.code}>
-                      {r.label}
-                    </SelectItem>
+              <p className="text-sm font-medium">Rôles par programme</p>
+              {(showEdit?.ressource?.programmeLiens ?? []).length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  Cette personne n&apos;est mobilisée sur aucun programme. Cochez-les sur sa fiche ressource.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {(showEdit?.ressource?.programmeLiens ?? []).map((link) => (
+                    <div key={link.programmeId} className="grid grid-cols-2 gap-2">
+                      <div className="flex items-center text-sm">
+                        {programmeLabel(link.programmeId)}
+                      </div>
+                      <Select
+                        value={editRoles[link.programmeId] || "__none"}
+                        onValueChange={(value) =>
+                          setEditRoles((current) => ({
+                            ...current,
+                            [link.programmeId]: value === "__none" ? "" : value,
+                          }))
+                        }
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder="Aucun accès" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none">Aucun accès</SelectItem>
+                          {rolesForUser(editRoles[link.programmeId] ?? "").map(
+                            (role) => (
+                              <SelectItem key={role.code} value={role.code}>
+                                {role.label}
+                              </SelectItem>
+                            )
+                          )}
+                        </SelectContent>
+                      </Select>
+                    </div>
                   ))}
-                </SelectContent>
-              </Select>
+                </div>
+              )}
             </div>
             <div className="space-y-2">
               <label className="text-sm font-medium">Dashboard</label>
@@ -1249,9 +1356,13 @@ export function UserManagement({
               </div>
             )}
             {showEdit &&
-              activeRoles.find((r) => r.code === editForm.role)
-                ?.chantier_scope !== "all" &&
-              showEdit.role !== "Admin" && (
+              !editPlatformAdmin &&
+              Object.values(editRoles).some(
+                (code) =>
+                  code &&
+                  activeRoles.find((role) => role.code === code)?.chantier_scope !==
+                    "all"
+              ) && (
                 <div className="space-y-2">
                   <label className="text-sm font-medium">
                     Chantiers en consultation
